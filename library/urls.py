@@ -9,6 +9,7 @@ urlpatterns = [
     path("", include("homepage.urls")),
     path("books/", include("books.urls")),
     path("loans/", include("loans.urls")),
+    path("accounts/", include("users.urls")),
 ]
 
 handler404 = "homepage.views.page_not_found"

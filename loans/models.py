@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 
+from django.conf import settings
 from django.core.validators import MaxValueValidator
 from django.db import models
 from django.db.models import F, Q, Value
@@ -54,6 +55,11 @@ class LoanQuerySet(models.QuerySet):
     def cancelled(self):
         return self.filter(status=LoanStatus.CANCELLED)
 
+    def owned_by(self, user):
+        if user.is_authenticated:
+            return self.filter(owner=user)
+        return self.none()
+
     def blocking_on(self, day):
         return self.filter(
             Q(status=LoanStatus.ACTIVE)
@@ -88,6 +94,10 @@ class Loan(models.Model):
         Reader, on_delete=models.PROTECT, related_name="loans",
         verbose_name="читатель",
     )
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        related_name="loans", null=True, blank=True, verbose_name="владелец",
+    )
     issue_date = models.DateField(
         "дата выдачи", validators=[MaxValueValidator(MAX_ISSUE_DATE)],
     )
@@ -99,6 +109,7 @@ class Loan(models.Model):
     class Meta:
         verbose_name = "выдача"
         verbose_name_plural = "выдачи"
+        permissions = [("cancel_loan", "Может отменять выдачи в админке")]
         constraints = [
             models.CheckConstraint(
                 condition=Q(return_date__isnull=True)

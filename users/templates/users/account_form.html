@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} – Учёт выдачи книг{% endblock %}
+
+{% block content %}
+<h1>{{ title }}</h1>
+{% if profile %}
+    <p>Логин: <strong>{{ user.username }}</strong></p>
+{% endif %}
+{% if reset_confirm and not validlink %}
+    <p>Запросите новую ссылку для восстановления пароля.</p>
+    <a href="{% url 'users:password_reset' %}">Запросить ссылку</a>
+{% else %}
+    <form method="post" class="account-form card card-body col-md-8 col-lg-6 mb-3">
+        {% csrf_token %}
+        {{ form.as_div }}
+        {% if login %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+        <button type="submit" class="btn btn-primary align-self-start">{{ submit_label }}</button>
+    </form>
+{% endif %}
+{% if login %}
+    <p><a href="{% url 'users:password_reset' %}">Забыли пароль?</a></p>
+    <p><a href="{% url 'users:signup' %}">Зарегистрироваться</a></p>
+{% elif profile %}
+    <p><a href="{% url 'users:password_change' %}">Изменить пароль</a></p>
+{% endif %}
+{% endblock %}

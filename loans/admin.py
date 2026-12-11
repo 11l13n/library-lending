@@ -29,10 +29,29 @@ class ReaderAdmin(admin.ModelAdmin):
 @admin.register(Loan)
 class LoanAdmin(admin.ModelAdmin):
     list_display = (
-        "id", "book", "reader", "issue_date", "return_date", "status",
+        "id", "book", "reader", "owner", "issue_date", "return_date", "status",
     )
-    list_select_related = ("book", "reader")
+    list_select_related = ("book", "reader", "owner")
+    actions = ("cancel_selected_loans",)
     list_filter = ("status", "issue_date", "return_date")
-    search_fields = ("book__title", "reader__name", "reader__ticket")
+    search_fields = (
+        "book__title", "reader__name", "reader__ticket", "owner__username",
+    )
     ordering = ("-issue_date", "-id")
     date_hierarchy = "issue_date"
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj and not request.user.has_perm("loans.cancel_loan"):
+            return ("status", "return_date")
+        return super().get_readonly_fields(request, obj)
+
+    def has_cancel_permission(self, request):
+        return (self.has_change_permission(request)
+                and request.user.has_perm("loans.cancel_loan"))
+
+    @admin.action(
+        permissions=["cancel"], description="Отменить активные выдачи",
+    )
+    def cancel_selected_loans(self, request, queryset):
+        count = queryset.active().update(status=Loan.Status.CANCELLED)
+        self.message_user(request, f"Отменено выдач: {count}.")

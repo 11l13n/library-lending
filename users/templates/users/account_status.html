@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} – Учёт выдачи книг{% endblock %}
+
+{% block content %}
+<h1>{{ title }}</h1>
+<p>{{ description }}</p>
+{% if login_link %}
+    <a class="btn btn-primary" href="{% url 'users:login' %}">Войти</a>
+{% endif %}
+{% endblock %}

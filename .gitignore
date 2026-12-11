@@ -35,3 +35,6 @@ Thumbs.db
 *.sqlite3
 *.sqlite-*
 *.sqlite3-*
+
+# Local password reset messages
+sent_emails/

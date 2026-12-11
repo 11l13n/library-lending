@@ -1,5 +1,7 @@
 """Страницы выдач, читателей и статистики."""
 
+from django.contrib.auth.decorators import login_required, permission_required
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, F, Max, Q, Sum, Value
 from django.db.models.functions import Coalesce, Round, TruncMonth
@@ -19,14 +21,15 @@ from .forms import LOAN_SORTS, LoanFilterForm, LoanForm
 from .models import Loan, Reader, days_between, overdue_days_expression
 
 
-class LoanListView(DataMixin, ListView):
+class LoanListView(LoginRequiredMixin, DataMixin, ListView):
     template_name = "loans/loan_list.html"
     context_object_name = "loans"
     page_title = "Выдачи"
 
     def get_queryset(self):
         self.filter_form = LoanFilterForm(self.request.GET or None)
-        queryset = Loan.objects.with_people_and_books()
+        queryset = Loan.objects.owned_by(self.request.user)
+        queryset = queryset.with_people_and_books()
         form = self.filter_form
         filters = form.cleaned_data if form.is_valid() else {}
         status = filters.get("status") or Loan.Status.ACTIVE
@@ -64,7 +67,7 @@ class LoanListView(DataMixin, ListView):
         return super().get_context_data(form=self.filter_form, **kwargs)
 
 
-class LoanFormMixin(DataMixin):
+class LoanFormMixin(LoginRequiredMixin, DataMixin):
     model = Loan
     form_class = LoanForm
     template_name = "loans/loan_form.html"
@@ -92,6 +95,10 @@ class LoanFormMixin(DataMixin):
 class LoanCreateView(LoanFormMixin, CreateView):
     page_title = "Новая выдача"
 
+    def form_valid(self, form):
+        form.instance.owner = self.request.user
+        return super().form_valid(form)
+
     def get_initial(self):
         return {**super().get_initial(), "issue_date": timezone.localdate()}
 
@@ -101,7 +108,7 @@ class LoanUpdateView(LoanFormMixin, UpdateView):
     page_title = "Редактирование выдачи"
 
     def get_queryset(self):
-        return super().get_queryset().active()
+        return super().get_queryset().owned_by(self.request.user).active()
 
     def get_page_title(self):
         return f"{super().get_page_title()} №{self.object.pk}"
@@ -119,13 +126,14 @@ class LoanUpdateView(LoanFormMixin, UpdateView):
         return redirect(self.get_success_url())
 
 
-class LoanDetailView(DataMixin, DetailView):
+class LoanDetailView(LoginRequiredMixin, DataMixin, DetailView):
     template_name = "loans/loan_detail.html"
     context_object_name = "loan"
     pk_url_kwarg = "loan_id"
 
     def get_queryset(self):
-        return Loan.objects.with_people_and_books().with_penalty(
+        queryset = Loan.objects.owned_by(self.request.user)
+        return queryset.with_people_and_books().with_penalty(
             timezone.localdate(),
         )
 
@@ -133,18 +141,22 @@ class LoanDetailView(DataMixin, DetailView):
         return f"Выдача №{self.object.pk}"
 
 
+@login_required
 @require_POST
 def cancel_loan(request, loan_id):
-    loan = get_object_or_404(Loan, pk=loan_id)
-    Loan.objects.active().filter(pk=loan.pk).update(
+    owned = Loan.objects.owned_by(request.user)
+    loan = get_object_or_404(owned, pk=loan_id)
+    owned.active().filter(pk=loan.pk).update(
         status=Loan.Status.CANCELLED,
     )
     return redirect("loans:detail", loan_id=loan.pk)
 
 
+@login_required
 def overdue(request):
     check_date = parse_iso_date(request.GET.get("date"), timezone.localdate())
-    blocking = Loan.objects.blocking_on(check_date).with_people_and_books()
+    owned = Loan.objects.owned_by(request.user)
+    blocking = owned.blocking_on(check_date).with_people_and_books()
     loans_list = list(blocking.annotate(
         overdue_days=overdue_days_expression(
             Value(check_date), F("issue_date"),
@@ -157,6 +169,7 @@ def overdue(request):
     })
 
 
+@permission_required("loans.view_reader", raise_exception=True)
 def readers(request):
     today = timezone.localdate()
     overdue_days = overdue_days_expression(
@@ -198,11 +211,14 @@ def statistics(request):
     by_month = Loan.objects.annotate(month=TruncMonth("issue_date")).values(
         "month",
     ).annotate(loans_count=Count("pk")).order_by("month")
-    active_readers = Reader.objects.annotate(
-        loans_count=Count("loans"),
-    ).filter(loans_count__gt=min_loans).order_by(
-        "-loans_count", "id",
-    ).values("name", "loans_count")
+    can_view_readers = request.user.has_perm("loans.view_reader")
+    active_readers = Reader.objects.none()
+    if can_view_readers:
+        active_readers = Reader.objects.annotate(
+            loans_count=Count("loans"),
+        ).filter(loans_count__gt=min_loans).order_by(
+            "-loans_count", "id",
+        ).values("name", "loans_count")
     popular_authors = Book.objects.values("author").annotate(
         loans_count=Count("loans"),
     ).filter(loans_count__gt=1).order_by("-loans_count", "author")
@@ -210,5 +226,6 @@ def statistics(request):
         "summary": summary, "durations": durations,
         "popular_books": popular_books, "by_month": by_month,
         "active_readers": active_readers, "min_loans": min_loans,
+        "can_view_readers": can_view_readers,
         "popular_authors": popular_authors,
     })

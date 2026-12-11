@@ -82,6 +82,7 @@
     </div>
 </div>
 
+{% if can_view_readers %}
 <h2 class="h4">Самые активные читатели</h2>
 <form method="get" class="row g-2 mb-3">
     <div class="col-auto">
@@ -110,4 +111,5 @@
     <li class="list-group-item">Таких читателей нет.</li>
 {% endfor %}
 </ul>
+{% endif %}
 {% endblock %}

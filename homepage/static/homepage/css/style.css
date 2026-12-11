@@ -92,3 +92,31 @@ main {
 .overdue-row td {
     color: #a12622;
 }
+
+.account-form > div {
+    margin-bottom: 1rem;
+}
+
+.account-form label {
+    display: block;
+    margin-bottom: .35rem;
+}
+
+.account-form input:not([type="hidden"]) {
+    display: block;
+    width: 100%;
+    padding: .375rem .75rem;
+    border: 1px solid #adb5bd;
+    border-radius: .375rem;
+}
+
+.account-form .helptext {
+    display: block;
+    margin-top: .35rem;
+    color: #495057;
+    font-size: .9rem;
+}
+
+.account-form .errorlist {
+    color: #b02a37;
+}

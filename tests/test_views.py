@@ -4,6 +4,8 @@ import json
 from datetime import date
 
 import pytest
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.test import Client, override_settings
 from django.urls import reverse
@@ -47,8 +49,15 @@ def client(tmp_path, monkeypatch, orm_db):
     call_command("import_pr7", source=db_path)
     monkeypatch.setattr("django.utils.timezone.localdate",
                         lambda: date(2026, 10, 20))
+    user = get_user_model().objects.create_user(username="librarian")
+    user.user_permissions.add(Permission.objects.get(
+        content_type__app_label="loans", codename="view_reader",
+    ))
+    Loan.objects.update(owner=user)
     with override_settings(ALLOWED_HOSTS=["testserver"]):
-        yield Client()
+        test_client = Client()
+        test_client.force_login(user)
+        yield test_client
 
 
 @pytest.mark.parametrize("name,kwargs,template", [
@@ -182,6 +191,7 @@ def test_loan_filters_sort_and_pagination(client):
         book = Book.objects.create(title=f"Мастер {number}", author="Автор")
         Loan.objects.create(
             book=book, reader_id=2, issue_date=date(2026, 10, 1),
+            owner=Loan.objects.get(pk=3).owner,
         )
     filters = {
         "book": "МАСТЕР", "reader": "анНА", "date": "2026-10-01",
@@ -285,6 +295,7 @@ def test_edit_keeps_original_past_date_and_rejects_past_change(client):
 
 def test_loan_post_requires_csrf_token(client):
     secured = Client(enforce_csrf_checks=True)
+    secured.force_login(Loan.objects.get(pk=2).owner)
     create_url = reverse("loans:create")
     cancel_url = reverse("loans:cancel", args=[2])
     assert secured.post(create_url).status_code == 403

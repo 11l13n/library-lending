@@ -50,10 +50,14 @@ def available(request):
 
 def book_detail(request, book_id=None, slug=None):
     lookup = {"slug": slug} if slug is not None else {"pk": book_id}
-    book = Book.objects.filter(**lookup).first()
+    active = Loan.objects.active().filter(book_id=OuterRef("pk"))
+    catalog = Book.objects.annotate(is_issued=Exists(active))
+    book = catalog.filter(**lookup).first()
     history = []
     if book:
-        history = list(book.loans.select_related("reader").order_by(
+        history = list(book.loans.owned_by(request.user).select_related(
+            "reader",
+        ).order_by(
             "-issue_date", "-id",
         ))
     active_loan = next(

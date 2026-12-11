@@ -1,7 +1,21 @@
-<nav class="nav site-nav">
+<nav class="nav site-nav align-items-center" aria-label="Основная навигация">
     <a class="nav-link" href="{% url 'homepage:index' %}">Главная</a>
     <a class="nav-link" href="{% url 'books:list' %}">Каталог</a>
-    <a class="nav-link" href="{% url 'loans:list' %}">Выдачи</a>
-    <a class="nav-link" href="{% url 'loans:readers' %}">Читатели</a>
+    {% if user.is_authenticated %}
+        <a class="nav-link" href="{% url 'loans:list' %}">Мои выдачи</a>
+    {% endif %}
+    {% if perms.loans.view_reader %}
+        <a class="nav-link" href="{% url 'loans:readers' %}">Читатели</a>
+    {% endif %}
     <a class="nav-link" href="{% url 'loans:statistics' %}">Статистика</a>
+    {% if user.is_authenticated %}
+        <a class="nav-link" href="{% url 'users:profile' %}">{{ user }}</a>
+        <form method="post" action="{% url 'users:logout' %}">
+            {% csrf_token %}
+            <button type="submit" class="nav-link">Выйти</button>
+        </form>
+    {% else %}
+        <a class="nav-link" href="{% url 'users:login' %}">Войти</a>
+        <a class="nav-link" href="{% url 'users:signup' %}">Регистрация</a>
+    {% endif %}
 </nav>
