@@ -16,7 +16,7 @@ from loans.models import Loan, Reader
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch, orm_db):
+def client(tmp_path, monkeypatch, db):
     records = {
         "books": [
             {"id": 1, "title": "Мастер и Маргарита", "author": "Булгаков"},

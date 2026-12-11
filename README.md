@@ -55,25 +55,25 @@
 
 ## Страницы веб-интерфейса
 
-| URL | View-функция | Что показывает | Django ORM (ПР9) |
+| URL | Представление | Что показывает | Django ORM (ПР9) |
 |-----|--------------|----------------|--------------|
-| `/` | `homepage.views.index` | описание и навигация | — |
+| `/` | `HomePageView` | описание и навигация | — |
 | `/books/` | `books.views.books` | каталог с отметкой «доступна / выдана» | `annotate(Exists(...))` |
 | `/books/search/?q=` | `books.views.search` | поиск по названию или автору | `Q`, `alias`, `contains` |
 | `/books/available/?date=` | `books.views.available` | книги, доступные на дату | `exclude(Exists(...))` |
-| `/books/<int:book_id>/` | `books.views.book_detail` | карточка книги и история выдач | `filter(pk=...)`, `select_related` |
-| `/loans/` | `loans.views.loans` | текущие выдачи | `filter`, `select_related`, `Paginator` |
+| `/books/<int:book_id>/` | `books.views.book_detail` | карточка книги и собственная история выдач | `filter(pk=...)`, `select_related` |
+| `/loans/` | `LoanListView` | собственные выдачи | `filter`, `select_related`, `Paginator` |
 | `/loans/overdue/?date=` | `loans.views.overdue` | книги, остававшиеся у читателей с просрочкой на дату, штрафы | `filter`, `annotate` |
-| `/loans/new/` | `loans.views.loan_form` | форма новой выдачи | `ModelForm` |
-| `/loans/<int:loan_id>/edit/` | `loans.views.loan_form` | редактирование активной выдачи | `ModelForm(instance=…)` |
+| `/loans/new/` | `LoanCreateView` | форма новой выдачи | `ModelForm` |
+| `/loans/<int:loan_id>/edit/` | `LoanUpdateView` | редактирование собственной активной выдачи | `ModelForm(instance=…)` |
 | `/loans/<int:loan_id>/cancel/` | `loans.views.cancel_loan` | отмена активной выдачи методом POST | `update` |
-| `/loans/<int:loan_id>/` | `loans.views.loan_detail` | карточка выдачи, просрочка | `filter(pk=...)`, `select_related` |
-| `/loans/readers/` | `loans.views.readers` | читатели: выдачи, книги на руках, штрафы | `annotate`, `Count`, `Sum` |
-| `/loans/statistics/?min=` | `loans.views.statistics` | сводка, популярность, по месяцам, активные читатели | `aggregate`, `values`, `annotate` |
+| `/loans/<int:loan_id>/` | `LoanDetailView` | карточка собственной выдачи, просрочка | `filter(pk=...)`, `select_related` |
+| `/loans/readers/` | `loans.views.readers` | именной отчёт для пользователей с `loans.view_reader` | `annotate`, `Count`, `Sum` |
+| `/loans/statistics/?min=` | `loans.views.statistics` | общая сводка, популярность книг, выдачи по месяцам | `aggregate`, `values`, `annotate` |
 
-Навигация: Главная | Каталог | Выдачи | Читатели | Статистика. Поиск и
-доступные книги открываются из меню раздела «Каталог», просроченные выдачи —
-из меню раздела «Выдачи».
+Поиск и доступные книги открываются из меню раздела «Каталог». После входа
+появляются «Мои выдачи» и ссылка на профиль. Просроченные выдачи доступны
+из меню «Мои выдачи».
 
 На страницах доступных книг и просрочек параметр `date` имеет формат
 `ГГГГ-ММ-ДД`. Если он отсутствует или некорректен, используется сегодняшняя
@@ -84,8 +84,7 @@
 Страница просрочек учитывает историю: книга, возвращённая 20 сентября,
 может попасть в просрочки на 19 сентября, но уже не на 20 сентября.
 
-Если книга или выдача не найдена, шаблон показывает сообщение через
-`{% if %}/{% else %}`, а ответ имеет код 404. Для несуществующих адресов
+Для отсутствующей книги, отсутствующей или чужой выдачи возвращается 404. Для несуществующих адресов
 подключён обработчик `handler404` (`homepage.views.page_not_found`,
 шаблон `homepage/404.html`), он виден при `DEBUG = False`.
 
@@ -313,7 +312,8 @@ library-lending/
 ├── README.md
 ├── requirements.txt
 ├── setup.cfg            # настройки flake8
-├── pytest.ini           # настройки pytest
+├── pytest.ini           # настройки pytest и pytest-django
+├── conftest.py          # общие фикстуры
 ├── manage.py            # управление Django-проектом
 ├── library/             # настройки Django: settings.py, urls.py
 ├── templates/
@@ -321,7 +321,8 @@ library-lending/
 │   └── includes/navigation.html
 ├── homepage/            # главная страница, 404, static/ (css, js, img)
 ├── books/               # страницы каталога: views.py, urls.py, templates/
-├── loans/               # страницы выдач: views.py, urls.py, templates/
+├── loans/               # выдачи, читатели и статистика
+├── users/               # регистрация, профиль и управление аккаунтом
 ├── db/
 │   ├── __init__.py
 │   ├── database.py      # подключение к SQLite
@@ -396,7 +397,7 @@ library-lending/
 
 - Python 3.11 или новее;
 - Django 5.2;
-- pytest;
+- pytest и pytest-django;
 - flake8.
 
 Установка зависимостей (macOS / Linux):
@@ -417,7 +418,8 @@ python -m pip install -r requirements.txt
 
 ## Запуск программы
 
-Веб-версия (Django):
+Веб-версия Django на новой базе. При наличии базы от ПР11 выполните
+[обновление базы](#обновление-базы-пр11).
 
 ```sh
 python manage.py migrate
@@ -450,8 +452,8 @@ pytest -v
 из `sql/queries.sql`, именованные URL, наследование шаблонов, поиск по
 кириллице, фильтрацию по дате, статистику, пустую базу и ответы 404.
 Для веб-тестов используется Django test client и отдельная временная
-база SQLite; рабочие JSON-файлы и базы не изменяются. Дополнительный
-пакет `pytest-django` не требуется.
+база SQLite под управлением `pytest-django`. Рабочие JSON-файлы и база
+проекта остаются без изменений.
 
 ## Проверка качества кода
 
@@ -521,3 +523,20 @@ python manage.py setup_loan_managers
 просмотр и изменение выдач в админке. Разрешение `loans.cancel_loan`
 открывает там групповое действие отмены. На пользовательских страницах
 действует проверка владельца.
+
+## Практика 15
+
+`pytest.ini` подключает `pytest-django` и настройки `library.settings`.
+В `conftest.py` определены общие фикстуры пользователей, книг, читателей,
+выдач и авторизованного клиента. Плагин поднимает отдельную тестовую базу.
+Тесты в приложениях покрывают маршруты, модели, формы, аккаунты и права доступа.
+Сценарии предыдущих практик по-прежнему запускаются из `tests/`.
+
+```bash
+python -m pip install -r requirements.txt
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python -m pytest -v
+python -m pytest loans/tests -v
+python -m pytest -k foreign_loan -v
+```
