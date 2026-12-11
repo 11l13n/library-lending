@@ -1,8 +1,12 @@
 from django.shortcuts import render
+from django.views.generic import TemplateView
+
+from library.mixins import DataMixin
 
 
-def index(request):
-    return render(request, "homepage/index.html")
+class HomePageView(DataMixin, TemplateView):
+    template_name = "homepage/index.html"
+    page_title = "Главная"
 
 
 def page_not_found(request, exception):

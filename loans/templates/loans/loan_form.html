@@ -1,9 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}{% if loan_id %}Редактирование выдачи{% else %}Новая выдача{% endif %} – Учёт выдачи книг{% endblock %}
-
 {% block content %}
-<h1>{% if loan_id %}Редактирование выдачи №{{ loan_id }}{% else %}Новая выдача{% endif %}</h1>
+<h1>{{ page_title }}</h1>
 {% include "loans/includes/loan_menu.html" %}
 <form method="post" class="card card-body col-lg-8 mb-4" novalidate>
     {% csrf_token %}

@@ -1,16 +1,10 @@
 {% extends "base.html" %}
 
-{% block title %}
-    {% if loan %}Выдача №{{ loan.id }}{% else %}Выдача не найдена{% endif %}
-    – Учёт выдачи книг
-{% endblock %}
-
 {% block content %}
-{% if loan %}
 {% include "loans/includes/loan_menu.html" %}
 <div class="card loan-card">
     <div class="card-body">
-        <h1 class="h3 card-title">Выдача №{{ loan.id }}</h1>
+        <h1 class="h3 card-title">{{ page_title }}</h1>
         <p class="card-text">
             <strong>Книга:</strong>
             <a href="{{ loan.book.get_absolute_url }}">«{{ loan.book.title }}»</a>,
@@ -55,10 +49,6 @@
         {% endif %}
     </div>
 </div>
-{% else %}
-<h1 class="text-danger">Выдача не найдена</h1>
-<p>Выдачи с указанным номером нет.</p>
-{% endif %}
 <a href="{% url 'loans:list' %}" class="btn btn-outline-secondary mt-3">
     ← к текущим выдачам
 </a>

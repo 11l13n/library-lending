@@ -1,15 +1,17 @@
 """Страницы выдач, читателей и статистики."""
 
-from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, F, Max, Q, Sum, Value
 from django.db.models.functions import Coalesce, Round, TruncMonth
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_POST, require_http_methods
+from django.views.decorators.http import require_POST
+from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
 from books.models import Book, Casefold
+from library.mixins import DataMixin
 from models.loans import FINE_PER_DAY
 from utils import parse_iso_date
 
@@ -17,79 +19,118 @@ from .forms import LOAN_SORTS, LoanFilterForm, LoanForm
 from .models import Loan, Reader, days_between, overdue_days_expression
 
 
-def loans(request):
-    form = LoanFilterForm(request.GET or None)
-    queryset = Loan.objects.with_people_and_books()
-    filters = form.cleaned_data if form.is_valid() else {}
-    status = filters.get("status") or Loan.Status.ACTIVE
-    if status == Loan.Status.COMPLETED:
-        queryset = queryset.completed()
-    elif status == Loan.Status.CANCELLED:
-        queryset = queryset.cancelled()
-    elif status != "all":
-        queryset = queryset.active()
+class LoanListView(DataMixin, ListView):
+    template_name = "loans/loan_list.html"
+    context_object_name = "loans"
+    page_title = "Выдачи"
 
-    issue_date = filters.get("date")
-    book = filters.get("book")
-    reader = filters.get("reader")
-    if issue_date:
-        queryset = queryset.filter(issue_date=issue_date)
-    if book:
-        queryset = queryset.alias(
-            folded_book=Casefold("book__title"),
-        ).filter(folded_book__contains=book.casefold())
-    if reader:
-        queryset = queryset.alias(
-            folded_reader=Casefold("reader__name"),
-            folded_ticket=Casefold("reader__ticket"),
-        ).filter(
-            Q(folded_reader__contains=reader.casefold())
-            | Q(folded_ticket__contains=reader.casefold()),
-        )
-    if form.errors:
-        queryset = queryset.none()
+    def get_queryset(self):
+        self.filter_form = LoanFilterForm(self.request.GET or None)
+        queryset = Loan.objects.with_people_and_books()
+        form = self.filter_form
+        filters = form.cleaned_data if form.is_valid() else {}
+        status = filters.get("status") or Loan.Status.ACTIVE
+        if status == Loan.Status.COMPLETED:
+            queryset = queryset.completed()
+        elif status == Loan.Status.CANCELLED:
+            queryset = queryset.cancelled()
+        elif status != "all":
+            queryset = queryset.active()
 
-    sort = filters.get("sort") or "oldest"
-    page = Paginator(queryset.order_by(*LOAN_SORTS[sort][1]), 10).get_page(
-        request.GET.get("page"),
-    )
-    return render(request, "loans/loan_list.html", {
-        "loans": page.object_list, "page_obj": page, "form": form,
-    })
+        issue_date = filters.get("date")
+        book = filters.get("book")
+        reader = filters.get("reader")
+        if issue_date:
+            queryset = queryset.filter(issue_date=issue_date)
+        if book:
+            queryset = queryset.alias(
+                folded_book=Casefold("book__title"),
+            ).filter(folded_book__contains=book.casefold())
+        if reader:
+            queryset = queryset.alias(
+                folded_reader=Casefold("reader__name"),
+                folded_ticket=Casefold("reader__ticket"),
+            ).filter(
+                Q(folded_reader__contains=reader.casefold())
+                | Q(folded_ticket__contains=reader.casefold()),
+            )
+        if self.filter_form.errors:
+            queryset = queryset.none()
+
+        sort = filters.get("sort") or "oldest"
+        return queryset.order_by(*LOAN_SORTS[sort][1])
+
+    def get_context_data(self, **kwargs):
+        return super().get_context_data(form=self.filter_form, **kwargs)
 
 
-@require_http_methods(["GET", "POST"])
-def loan_form(request, loan_id=None):
-    loan = None
-    if loan_id is not None:
-        loan = get_object_or_404(Loan.objects.active(), pk=loan_id)
-    data = request.POST if request.method == "POST" else None
-    form = LoanForm(data, instance=loan, initial={
-        "issue_date": loan.issue_date if loan else timezone.localdate(),
-    })
-    if request.method == "POST" and form.is_valid():
-        updated = form.save(commit=False)
+class LoanFormMixin(DataMixin):
+    model = Loan
+    form_class = LoanForm
+    template_name = "loans/loan_form.html"
+    http_method_names = ["get", "post"]
+
+    def get_success_url(self):
+        return reverse("loans:detail", args=[self.object.pk])
+
+    def form_valid(self, form):
         try:
             with transaction.atomic():
-                if loan_id is None:
-                    updated.save()
-                else:
-                    saved = Loan.objects.active().filter(pk=loan_id).update(
-                        book=updated.book, reader=updated.reader,
-                        issue_date=updated.issue_date,
-                    )
-                    if not saved:
-                        raise Http404("Активная выдача не найдена.")
+                return self.save_loan(form)
         except IntegrityError:
-            conflicts = Loan.objects.active().filter(book=updated.book)
-            if not conflicts.exclude(pk=loan_id).exists():
+            loan = form.instance
+            conflict = Loan.objects.active().filter(book=loan.book)
+            if not conflict.exclude(pk=loan.pk).exists():
                 raise
             form.add_error("book", "Книга уже выдана на выбранный период.")
-        else:
-            return redirect("loans:detail", loan_id=updated.pk)
-    return render(request, "loans/loan_form.html", {
-        "form": form, "loan_id": loan_id,
-    })
+            return self.form_invalid(form)
+
+    def save_loan(self, form):
+        return super().form_valid(form)
+
+
+class LoanCreateView(LoanFormMixin, CreateView):
+    page_title = "Новая выдача"
+
+    def get_initial(self):
+        return {**super().get_initial(), "issue_date": timezone.localdate()}
+
+
+class LoanUpdateView(LoanFormMixin, UpdateView):
+    pk_url_kwarg = "loan_id"
+    page_title = "Редактирование выдачи"
+
+    def get_queryset(self):
+        return super().get_queryset().active()
+
+    def get_page_title(self):
+        return f"{super().get_page_title()} №{self.object.pk}"
+
+    def get_context_data(self, **kwargs):
+        return super().get_context_data(loan_id=self.object.pk, **kwargs)
+
+    def save_loan(self, form):
+        loan = form.save(commit=False)
+        saved = self.get_queryset().filter(pk=loan.pk).update(
+            book=loan.book, reader=loan.reader, issue_date=loan.issue_date,
+        )
+        if not saved:
+            raise Http404("Активная выдача не найдена.")
+        return redirect(self.get_success_url())
+
+
+class LoanDetailView(DataMixin, DetailView):
+    template_name = "loans/loan_detail.html"
+    context_object_name = "loan"
+    pk_url_kwarg = "loan_id"
+
+    def get_queryset(self):
+        return Loan.objects.with_people_and_books().with_penalty(
+            timezone.localdate(),
+        )
+
+    def get_page_title(self):
+        return f"Выдача №{self.object.pk}"
 
 
 @require_POST
@@ -114,15 +155,6 @@ def overdue(request):
         "loans": loans_list, "check_date": check_date,
         "total_fine": sum(loan.fine for loan in loans_list),
     })
-
-
-def loan_detail(request, loan_id):
-    today = timezone.localdate()
-    loan = Loan.objects.with_people_and_books().with_penalty(
-        today,
-    ).filter(pk=loan_id).first()
-    return render(request, "loans/loan_detail.html", {"loan": loan},
-                  status=200 if loan else 404)
 
 
 def readers(request):
