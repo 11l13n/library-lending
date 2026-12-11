@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 import pytest
 from django.urls import reverse
 
+from users.forms import ProfileForm
+
 
 def test_user_model_hashes_password(member, password):
     assert member.password != password
@@ -132,3 +134,22 @@ def test_password_reset_writes_email_and_token_is_single_use(
     member.refresh_from_db()
     assert member.check_password(replacement)
     assert client.get(token_url).context["validlink"] is False
+
+
+def test_profile_save_preserves_concurrent_account_changes(
+    signed_in_client, member, django_user_model, monkeypatch,
+):
+    original_save = ProfileForm.save
+
+    def save_with_concurrent_staff_update(form, *args, **kwargs):
+        django_user_model.objects.filter(pk=member.pk).update(is_staff=True)
+        return original_save(form, *args, **kwargs)
+
+    monkeypatch.setattr(ProfileForm, "save", save_with_concurrent_staff_update)
+    response = signed_in_client.post(reverse("users:profile"), {
+        "display_name": "Обновлённое имя", "email": member.email,
+    })
+    assert response.status_code == 302
+    member.refresh_from_db()
+    assert member.display_name == "Обновлённое имя"
+    assert member.is_staff
